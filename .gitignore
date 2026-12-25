@@ -1,0 +1,8 @@
+# Design plans are kept locally and are intentionally not committed.
+/plans/
+
+# Rust build output
+/target/
+
+# Locally generated plugin binaries
+/*.wasm
