@@ -405,6 +405,7 @@ mod plugin {
     use sunbird::plugin::{
         host::{local_offset, now},
         messages::{SendHook, hook_send},
+        storage,
         types::{Icon, Place},
         ui::{
             Align, Button, ButtonStyle, Component, Dialog, DialogSize, Input, InputStyle, Mounted,
@@ -456,6 +457,16 @@ mod plugin {
         Utc,
     }
 
+    #[derive(Clone, Copy, sunbird_sdk::Choice)]
+    enum DefaultPreset {
+        #[choice(value = "now", label = "Now")]
+        Now,
+        #[choice(value = "tomorrow", label = "Tomorrow")]
+        Tomorrow,
+        #[choice(value = "custom", label = "Current date and time")]
+        Custom,
+    }
+
     #[derive(sunbird_sdk::Settings)]
     struct Options {
         #[setting(
@@ -473,6 +484,13 @@ mod plugin {
         )]
         default_timezone: DefaultTimezone,
         #[setting(
+            key = "defaultPreset",
+            title = "Default quick preset",
+            description = "The initial value used when the picker opens",
+            default = DefaultPreset::Now
+        )]
+        default_preset: DefaultPreset,
+        #[setting(
             key = "trailingSpace",
             title = "Add a trailing space",
             description = "Add a space after inserted timestamp markup",
@@ -486,6 +504,13 @@ mod plugin {
             default = false
         )]
         enable_shortcuts: bool,
+        #[setting(
+            key = "rememberLastFormat",
+            title = "Remember the last format",
+            description = "Use the last selected format the next time the picker opens",
+            default = true
+        )]
+        remember_last_format: bool,
     }
 
     #[derive(Clone, Copy, sunbird_sdk::Tag)]
@@ -498,6 +523,8 @@ mod plugin {
         DialogPreview,
         DialogStatus,
         ButtonNow,
+        ButtonInFive,
+        ButtonInHour,
         ButtonTomorrow,
         ButtonCancel,
         ButtonCopy,
@@ -547,6 +574,8 @@ mod plugin {
         static SEND: RefCell<Option<SendHook>> = const { RefCell::new(None) };
     }
 
+    const LAST_FORMAT_KEY: &str = "last-format";
+
     fn zone_offset(zone: &str, at: u64) -> Option<i32> {
         ZONES
             .iter()
@@ -573,6 +602,16 @@ mod plugin {
         let current = now();
         let offset = zone_offset(zone, current).unwrap_or(0);
         core::format_input(i64::try_from(current).unwrap_or(0), offset)
+    }
+
+    fn initial_format(options: &Options) -> Format {
+        if options.remember_last_format {
+            storage::get(LAST_FORMAT_KEY)
+                .and_then(|value| Format::from_value(value.trim_matches('"')))
+                .unwrap_or_else(|| options.default_format.core())
+        } else {
+            options.default_format.core()
+        }
     }
 
     fn text_node(tag: Hook, value: impl Into<String>, style: TextStyle) -> Result<Node, String> {
@@ -702,12 +741,15 @@ mod plugin {
             return;
         }
         let options = Options::load();
-        let default_format = options.default_format.core();
+        let default_format = initial_format(&options);
         let default_timezone = match options.default_timezone {
             DefaultTimezone::Local => "local",
             DefaultTimezone::Utc => "utc",
         };
-        let input_text = current_input(default_timezone);
+        let input_text = match options.default_preset {
+            DefaultPreset::Now | DefaultPreset::Custom => current_input(default_timezone),
+            DefaultPreset::Tomorrow => "tomorrow".to_owned(),
+        };
         let root = match Node::create(
             Hook::DialogRoot.into(),
             &Component::Column(Stack {
@@ -777,12 +819,23 @@ mod plugin {
         let Ok(now_button) = button_node(Hook::ButtonNow, "Now", ButtonStyle::Secondary) else {
             return;
         };
+        let Ok(five_button) =
+            button_node(Hook::ButtonInFive, "In 5 minutes", ButtonStyle::Secondary)
+        else {
+            return;
+        };
+        let Ok(hour_button) = button_node(Hook::ButtonInHour, "In 1 hour", ButtonStyle::Secondary)
+        else {
+            return;
+        };
         let Ok(tomorrow_button) =
             button_node(Hook::ButtonTomorrow, "Tomorrow", ButtonStyle::Secondary)
         else {
             return;
         };
         quick_row.insert(&now_button, None);
+        quick_row.insert(&five_button, None);
+        quick_row.insert(&hour_button, None);
         quick_row.insert(&tomorrow_button, None);
         let Ok(status) = text_node(Hook::DialogStatus, "", TextStyle::Muted) else {
             return;
@@ -927,7 +980,7 @@ mod plugin {
                 Hook::ComposerButton.into(),
                 &Component::Button(Button {
                     label: "Timestamp".to_owned(),
-                    icon: Some(Icon::Mana("Calendar".to_owned())),
+                    icon: Some(Icon::Mana("PaperClock".to_owned())),
                     style: ButtonStyle::Icon,
                     active: false,
                     disabled: false,
@@ -963,6 +1016,7 @@ mod plugin {
                 | (Hook::DialogInput, UiEvent::Submit(text)) => update_input(text),
                 (Hook::DialogFormat, UiEvent::Input(value)) => {
                     if let Some(format) = Format::from_value(&value) {
+                        let _ = storage::set(LAST_FORMAT_KEY, &format!("\"{value}\""));
                         PICKER.with_borrow_mut(|picker| {
                             if let Some(picker) = picker.as_mut() {
                                 picker.format = format;
@@ -997,6 +1051,8 @@ mod plugin {
                     });
                     update_input(current_input(&zone));
                 }
+                (Hook::ButtonInFive, UiEvent::Press) => update_input("in 5m".to_owned()),
+                (Hook::ButtonInHour, UiEvent::Press) => update_input("in 1h".to_owned()),
                 (Hook::ButtonTomorrow, UiEvent::Press) => update_input("tomorrow".to_owned()),
                 (Hook::ButtonCancel, UiEvent::Press) => close_picker(),
                 (Hook::ButtonCopy, UiEvent::Press) => copy_current(),
