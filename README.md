@@ -2,8 +2,18 @@
 
 A Rust/WASM Sunbird plugin that makes Discord timestamp markup easier to create and insert.
 
-This repository currently contains the design stage only. The implementation plan is kept in
-the local `plans/` directory and is intentionally ignored by Git.
+The design plan is kept in the local `plans/` directory and is intentionally ignored by Git.
 
-Planned features include a composer timestamp button, a timestamp preview dialog, quick time
-presets, Discord timestamp format selection, and direct insertion into the Discord composer.
+Features include a composer timestamp button, a timestamp preview dialog, quick time presets,
+Discord timestamp format selection, direct insertion into the Discord composer, system clipboard
+copying, local/UTC/fixed-offset timezones, and optional backtick time shortcuts.
+
+## Build
+
+Install the Rust `wasm32-unknown-unknown` target once, then run:
+
+```sh
+./build.sh
+```
+
+The installable component is written to `packed/timestamp-helper.wasm`.
